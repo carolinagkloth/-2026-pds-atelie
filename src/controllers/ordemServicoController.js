@@ -133,16 +133,39 @@ class OrdemServicoController {
     try {
       await client.query('BEGIN');
 
+      // Bloqueia duplo aceite apenas se já houver um orçamento aceito / OS fechada para este pedido
+      const osExistenteRes = await client.query(
+        `SELECT id_ordem_servico, id_costureira
+         FROM ordens_servico
+         WHERE id_pedido = $1 AND id_costureira IS NOT NULL
+         FOR UPDATE;`,
+        [id_pedido]
+      );
+
+      if (osExistenteRes.rows.length > 0) {
+        await client.query('ROLLBACK');
+        const mesmaCostureira = Number(osExistenteRes.rows[0].id_costureira) === Number(id_costureira);
+        return res.status(400).json({
+          erro: mesmaCostureira
+            ? 'Este orçamento já foi aceito e a Ordem de Serviço já está ativa.'
+            : 'Este pedido já possui um orçamento aprovado e contrato fechado com outra costureira.'
+        });
+      }
+
       const msgQuery = id_mensagem
         ? `SELECT id_mensagem, valor_proposta, valor_entrada, prazo_proposta, dados_proposta FROM mensagens_chat WHERE id_mensagem = $1`
         : `SELECT id_mensagem, valor_proposta, valor_entrada, prazo_proposta, dados_proposta
            FROM mensagens_chat
            WHERE id_pedido = $1
+             AND (id_costureira = $2 OR id_remetente = $2)
              AND tipo_mensagem = 'proposta'
              AND LOWER(COALESCE(dados_proposta::jsonb->>'status', 'pendente')) = 'pendente'
            ORDER BY id_mensagem DESC
            LIMIT 1`;
-      const msgRes = await client.query(msgQuery, [id_mensagem || id_pedido]);
+      const msgRes = await client.query(
+        msgQuery,
+        id_mensagem ? [id_mensagem] : [id_pedido, id_costureira]
+      );
       const row = msgRes.rows[0];
 
       const idMensagemAceita = id_mensagem || row?.id_mensagem || null;
@@ -166,6 +189,7 @@ class OrdemServicoController {
         }
       }
 
+      let outrasCostureirasIds = [];
       if (idMensagemAceita) {
         await client.query(
           `UPDATE mensagens_chat
@@ -174,15 +198,24 @@ class OrdemServicoController {
           [idMensagemAceita]
         );
 
-        await client.query(
+        const recusadasRes = await client.query(
           `UPDATE mensagens_chat
            SET dados_proposta = jsonb_set(COALESCE(dados_proposta::jsonb, '{}'::jsonb), '{status}', '"recusada"')
            WHERE id_pedido = $1
              AND tipo_mensagem = 'proposta'
              AND id_mensagem <> $2
-             AND LOWER(COALESCE(dados_proposta::jsonb->>'status', 'pendente')) = 'pendente';`,
+             AND LOWER(COALESCE(dados_proposta::jsonb->>'status', 'pendente')) = 'pendente'
+           RETURNING COALESCE(id_costureira, id_remetente) AS id_costureira;`,
           [id_pedido, idMensagemAceita]
         );
+
+        outrasCostureirasIds = [
+          ...new Set(
+            recusadasRes.rows
+              .map((r) => Number(r.id_costureira))
+              .filter((id) => id && id !== Number(id_costureira))
+          )
+        ];
       }
 
       const ordemServico = await OrdemServicoModel.aceitarProposta(client, {
@@ -203,6 +236,17 @@ class OrdemServicoController {
         idPedido: id_pedido,
         forcarWhatsapp: true
       }).catch((err) => console.error('Erro ao notificar aceite de proposta:', err.message));
+
+      for (const outraCostId of outrasCostureirasIds) {
+        dispararNotificacao({
+          idUsuario: outraCostId,
+          titulo: 'Pedido Fechado com Outra Profissional',
+          mensagem: `O/a cliente fechou o Pedido #${id_pedido} com outra costureira. Sua proposta foi encerrada.`,
+          tipo: 'proposta',
+          idPedido: id_pedido,
+          forcarWhatsapp: false
+        }).catch((err) => console.error('Erro ao notificar encerramento de proposta:', err.message));
+      }
 
       return res.status(201).json({ mensagem: 'Proposta aceita com sucesso!', ordemServico });
     } catch (err) {
@@ -306,8 +350,8 @@ class OrdemServicoController {
       const msgTexto = `PROVA CONFIRMADA!\nO/a cliente aceitou o agendamento para o dia ${dataFormatada} às ${horarioTexto}.${localTexto}`;
 
       await client.query(
-        `INSERT INTO mensagens_chat (id_pedido, id_remetente, conteudo, tipo_mensagem) VALUES ($1, $2, $3, 'texto')`,
-        [id_pedido, id_cliente || null, msgTexto]
+        `INSERT INTO mensagens_chat (id_pedido, id_remetente, id_costureira, conteudo, tipo_mensagem) VALUES ($1, $2, $3, $4, 'texto')`,
+        [id_pedido, id_cliente || null, id_costureira || null, msgTexto]
       );
 
       await client.query('COMMIT');
@@ -387,12 +431,13 @@ class OrdemServicoController {
         await client.query(`UPDATE agendamentos_prova SET status = 'Cancelada' WHERE id_pedido = $1 AND status = 'Agendada';`, [id_pedido]);
       }
 
-      await client.query(
+      const osUpdateRes = await client.query(
         `UPDATE ordens_servico 
          SET status_kanban = 'Em Produção', 
              data_prova = NULL, 
              horario_prova = NULL 
-         WHERE id_pedido = $1;`,
+         WHERE id_pedido = $1
+         RETURNING id_costureira;`,
         [id_pedido]
       );
       await client.query(
@@ -409,26 +454,22 @@ class OrdemServicoController {
         [id_pedido]
       );
 
+      const idCostureiraOs = osUpdateRes.rows[0]?.id_costureira || null;
       const obsLimpa = (observacao || '').trim();
       const msgTexto = obsLimpa
         ? `PROVA CANCELADA!\nO agendamento da prova do Pedido #${id_pedido} foi cancelado.\nObservação: "${obsLimpa}"\nAlinhe uma nova data no chat.`
         : `PROVA CANCELADA!\nO agendamento da prova do Pedido #${id_pedido} foi cancelado. Alinhe uma nova data no chat.`;
 
       await client.query(
-        `INSERT INTO mensagens_chat (id_pedido, id_remetente, conteudo, tipo_mensagem) VALUES ($1, $2, $3, 'texto')`,
-        [id_pedido, id_remetente || null, msgTexto]
+        `INSERT INTO mensagens_chat (id_pedido, id_remetente, id_costureira, conteudo, tipo_mensagem) VALUES ($1, $2, $3, $4, 'texto')`,
+        [id_pedido, id_remetente || null, idCostureiraOs, msgTexto]
       );
 
       await client.query('COMMIT');
 
-      const [pedRes, osRes] = await Promise.all([
-        pool.query('SELECT id_cliente FROM pedidos WHERE id_pedido = $1', [id_pedido]),
-        pool.query('SELECT id_costureira FROM ordens_servico WHERE id_pedido = $1', [id_pedido])
-      ]);
-
+      const pedRes = await pool.query('SELECT id_cliente FROM pedidos WHERE id_pedido = $1', [id_pedido]);
       const idCliente = pedRes.rows[0]?.id_cliente;
-      const idCostureira = osRes.rows[0]?.id_costureira;
-      const idDestinatario = Number(id_remetente) === Number(idCliente) ? idCostureira : idCliente;
+      const idDestinatario = Number(id_remetente) === Number(idCliente) ? idCostureiraOs : idCliente;
 
       if (idDestinatario) {
         dispararNotificacao({
@@ -467,7 +508,7 @@ class OrdemServicoController {
       await client.query('BEGIN');
 
       const checkRes = await client.query(
-        `SELECT status_kanban FROM ordens_servico WHERE id_pedido = $1;`,
+        `SELECT status_kanban, id_costureira FROM ordens_servico WHERE id_pedido = $1;`,
         [id_pedido]
       );
 
@@ -478,13 +519,15 @@ class OrdemServicoController {
         });
       }
 
+      const idCostureiraSala = id_costureira || checkRes.rows[0]?.id_costureira || null;
+
       await client.query(`UPDATE ordens_servico SET status_kanban = 'Concluído' WHERE id_pedido = $1;`, [id_pedido]);
       await client.query(`UPDATE pedidos SET status_pedido = 'Concluído' WHERE id_pedido = $1;`, [id_pedido]);
 
       const msgTexto = `PEÇA CONCLUÍDA!\nO serviço do seu pedido foi finalizado. Entre em contato para alinhar a retirada/entrega e confirme o recebimento assim que estiver com a peça em mãos.`;
       await client.query(
-        `INSERT INTO mensagens_chat (id_pedido, id_remetente, conteudo, tipo_mensagem) VALUES ($1, $2, $3, 'texto')`,
-        [id_pedido, id_costureira || null, msgTexto]
+        `INSERT INTO mensagens_chat (id_pedido, id_remetente, id_costureira, conteudo, tipo_mensagem) VALUES ($1, $2, $3, $4, 'texto')`,
+        [id_pedido, idCostureiraSala, idCostureiraSala, msgTexto]
       );
 
       await client.query('COMMIT');
@@ -537,8 +580,8 @@ class OrdemServicoController {
 
       const msgTexto = `ENTREGA CONFIRMADA!\nO/a cliente confirmou o recebimento da peça. O pedido foi finalizado com sucesso!`;
       await client.query(
-        `INSERT INTO mensagens_chat (id_pedido, id_remetente, conteudo, tipo_mensagem) VALUES ($1, $2, $3, 'texto')`,
-        [id_pedido, id_cliente || null, msgTexto]
+        `INSERT INTO mensagens_chat (id_pedido, id_remetente, id_costureira, conteudo, tipo_mensagem) VALUES ($1, $2, $3, $4, 'texto')`,
+        [id_pedido, id_cliente || null, ordemServico?.id_costureira || null, msgTexto]
       );
 
       await client.query('COMMIT');
@@ -666,6 +709,7 @@ class OrdemServicoController {
       return res.json({
         possui_os: true,
         id_ordem_servico: os.id_ordem_servico,
+        id_costureira: os.id_costureira,
         valor_total: Number(os.valor_total || 0),
         valor_entrada: Number(os.valor_entrada || 0),
         status_pagamento: os.status_pagamento
@@ -708,11 +752,12 @@ class OrdemServicoController {
       }
 
       const ordem = await OrdemServicoModel.atualizarPagamentoPorPedido(idPedido, status_pagamento);
+      const idCostureiraSala = id_costureira || ordem.id_costureira || null;
 
       await client.query(
-        `INSERT INTO mensagens_chat (id_pedido, id_remetente, conteudo, tipo_mensagem)
-         VALUES ($1, $2, $3, 'texto')`,
-        [idPedido, id_costureira || ordem.id_costureira || null, `STATUS DO PAGAMENTO ATUALIZADO: ${status_pagamento}.`]
+        `INSERT INTO mensagens_chat (id_pedido, id_remetente, id_costureira, conteudo, tipo_mensagem)
+         VALUES ($1, $2, $3, $4, 'texto')`,
+        [idPedido, idCostureiraSala, idCostureiraSala, `STATUS DO PAGAMENTO ATUALIZADO: ${status_pagamento}.`]
       );
 
       await client.query('COMMIT');

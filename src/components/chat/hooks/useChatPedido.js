@@ -33,6 +33,7 @@ export function useChatPedido({ pedido, usuario, idCostureiraProp }) {
       : (idCostureiraProp || pedido?.costureiraId || pedido?.id_costureira || Number(paramsUrl.get('costureira')) || null)
   );
 
+  const [bloqueadoOutraCostureira, setBloqueadoOutraCostureira] = useState(false);
   const [provaAgendada, setProvaAgendada] = useState(null);
   const [temProvaPendente, setTemProvaPendente] = useState(false);
   const [idOrdemServicoAvaliacao, setIdOrdemServicoAvaliacao] = useState(null);
@@ -116,6 +117,15 @@ export function useChatPedido({ pedido, usuario, idCostureiraProp }) {
       ]);
 
       const pedData = resPed?.ok ? await resPed.json() : null;
+      const pagData = resPag?.ok ? await resPag.json() : null;
+
+      let costureiraFechadaId = Number(
+        pagData?.id_costureira ||
+        pedData?.id_costureira ||
+        pedData?.costureiraId ||
+        0
+      );
+
       if (pedData) {
         const prazo = pedData.prazo_desejado || pedData.prazoDesejado || '';
         const horario = pedData.horario_limite || pedData.horarioLimite || '';
@@ -136,6 +146,23 @@ export function useChatPedido({ pedido, usuario, idCostureiraProp }) {
         if (pedData.descricao) setDescricaoPedido((prev) => prev || pedData.descricao);
       }
 
+      // Verifica se já existe OS/contrato fechado com outra costureira
+      const idCostSala = Number(isCostureira ? idUsuario : idCostureiraChat);
+      const statusAtualLower = String(
+        pedData?.status_kanban || pedData?.status_pedido || pedData?.status || ''
+      ).toLowerCase();
+      const pedidoJaFechado =
+        Boolean(pagData?.possui_os) ||
+        (statusAtualLower && !['aberto', 'disponível', 'disponivel', 'aguardando orçamento'].includes(statusAtualLower));
+
+      if (costureiraFechadaId && idCostSala && costureiraFechadaId !== idCostSala) {
+        setBloqueadoOutraCostureira(true);
+      } else if (pedidoJaFechado && isCostureira && costureiraFechadaId && costureiraFechadaId !== Number(idUsuario)) {
+        setBloqueadoOutraCostureira(true);
+      } else {
+        setBloqueadoOutraCostureira(false);
+      }
+
       resolverParticipantes(idCostureiraChat, pedData || {}, msgsAtuais);
 
       if (resAval?.ok) {
@@ -144,21 +171,18 @@ export function useChatPedido({ pedido, usuario, idCostureiraProp }) {
         setJaAvaliado(Boolean(avalData.avaliado));
       }
 
-      if (resPag?.ok) {
-        const pagData = await resPag.json();
-        if (pagData.possui_os) {
-          if (pagData.status_pagamento) setStatusPagamento(pagData.status_pagamento);
-          setOrcamentoAtual((prev) => ({
-            ...prev,
-            total: pagData.valor_total || prev.total,
-            entrada: pagData.valor_entrada ?? prev.entrada
-          }));
-        }
+      if (pagData?.possui_os) {
+        if (pagData.status_pagamento) setStatusPagamento(pagData.status_pagamento);
+        setOrcamentoAtual((prev) => ({
+          ...prev,
+          total: pagData.valor_total || prev.total,
+          entrada: pagData.valor_entrada ?? prev.entrada
+        }));
       }
     } catch (err) {
       console.error('Erro ao carregar dados do pedido:', err);
     }
-  }, [idPedido, isCostureira, idCostureiraChat, resolverParticipantes]);
+  }, [idPedido, isCostureira, idUsuario, idCostureiraChat, resolverParticipantes]);
 
   const carregarMensagens = useCallback(async (silencioso = false, atualizarPedidoTambem = false) => {
     if (!idPedido || (silencioso && carregandoMsgsRef.current)) return;
@@ -287,6 +311,10 @@ export function useChatPedido({ pedido, usuario, idCostureiraProp }) {
   }, [mensagens]);
 
   const enviarMensagem = async (texto, anexo_imagem = null) => {
+    if (bloqueadoOutraCostureira) {
+      alert('Este pedido já foi fechado com outra costureira.');
+      return;
+    }
     if (!texto && !anexo_imagem) return;
     try {
       await apiRequest('/api/mensagens-chat', {
@@ -307,6 +335,9 @@ export function useChatPedido({ pedido, usuario, idCostureiraProp }) {
   };
 
   const enviarProposta = async (dadosForm) => {
+    if (bloqueadoOutraCostureira) {
+      throw new Error('Este pedido já foi fechado com outra costureira.');
+    }
     const total = parseFloat(dadosForm.valorTotal.replace(/[^\d,]/g, '').replace(',', '.'));
     const entrada = parseFloat(dadosForm.valorEntrada.replace(/[^\d,]/g, '').replace(',', '.')) || 0;
     const dataFormatada = new Date(dadosForm.previsaoEntrega + 'T12:00:00').toLocaleDateString('pt-BR');
@@ -329,6 +360,9 @@ export function useChatPedido({ pedido, usuario, idCostureiraProp }) {
   };
 
   const enviarPropostaProva = async (dadosForm) => {
+    if (bloqueadoOutraCostureira) {
+      throw new Error('Este pedido já foi fechado com outra costureira.');
+    }
     if (enviandoProvaRef.current || temProvaPendente || orcamentoAtual.status === 'Aguardando Prova') {
       return;
     }
@@ -523,6 +557,7 @@ export function useChatPedido({ pedido, usuario, idCostureiraProp }) {
     clienteNome,
     costureiraEndereco,
     idCostureiraChat,
+    bloqueadoOutraCostureira,
     orcamentoAtual,
     statusPagamento,
     medidas,

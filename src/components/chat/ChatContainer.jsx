@@ -47,6 +47,10 @@ function ChatContainer({ pedido, usuario, idCostureiraProp, onNavigate }) {
   };
 
   const handleAbrirProposta = () => {
+    if (chat.bloqueadoOutraCostureira) {
+      alert('Este pedido já teve orçamento aprovado e contrato fechado com outra costureira.');
+      return;
+    }
     if (chat.temPropostaAtiva) {
       alert('Já existe um orçamento pendente ou aceito neste pedido. Só é possível enviar um novo orçamento se o anterior for recusado.');
       return;
@@ -55,6 +59,10 @@ function ChatContainer({ pedido, usuario, idCostureiraProp, onNavigate }) {
   };
 
   const handleAbrirProva = () => {
+    if (chat.bloqueadoOutraCostureira) {
+      alert('Este pedido já foi fechado com outra costureira.');
+      return;
+    }
     const aguardandoProva = chat.orcamentoAtual.status === 'Aguardando Prova';
     if (chat.temProvaPendente || aguardandoProva) {
       alert('Já existe uma proposta de prova pendente ou agendada para este pedido.');
@@ -72,6 +80,10 @@ function ChatContainer({ pedido, usuario, idCostureiraProp, onNavigate }) {
     modais.propostaAceitar?.idRemetenteProposta ||
     chat.idCostureiraChat;
 
+  const statusEfetivo = chat.bloqueadoOutraCostureira
+    ? 'Fechado com outra profissional'
+    : chat.orcamentoAtual.status;
+
   return (
     <div style={{ maxWidth: '1100px', margin: '20px auto', padding: '0 12px', fontFamily: "'Segoe UI', Tahoma, sans-serif" }}>
       <ChatHeader
@@ -81,13 +93,19 @@ function ChatContainer({ pedido, usuario, idCostureiraProp, onNavigate }) {
         onNavigate={onNavigate}
       />
 
+      {chat.bloqueadoOutraCostureira && (
+        <div style={{ marginBottom: '14px', padding: '12px 16px', background: '#FFF3CD', color: '#856404', border: '1px solid #FFEEBA', borderRadius: '8px', fontWeight: '600', fontSize: '14px', textAlign: 'center' }}>
+          🔒 Este pedido já teve orçamento aprovado e contrato fechado com outra costureira. Esta conversa está encerrada.
+        </div>
+      )}
+
       <div className="chat-layout-grid">
         <ChatMessageList
           mensagens={chat.mensagens}
           idUsuario={chat.idUsuario}
           idPedido={chat.idPedido}
           tituloChat={chat.tituloChat}
-          statusPedido={chat.orcamentoAtual.status}
+          statusPedido={statusEfetivo}
           isCostureira={chat.isCostureira}
           onEnviarMensagem={chat.acoes.enviarMensagem}
           onAceitarProposta={(dadosProposta, idRemetenteProposta) =>
@@ -102,7 +120,7 @@ function ChatContainer({ pedido, usuario, idCostureiraProp, onNavigate }) {
         />
 
         <ChatSidebar
-          orcamentoAtual={chat.orcamentoAtual}
+          orcamentoAtual={{ ...chat.orcamentoAtual, status: statusEfetivo }}
           isCostureira={chat.isCostureira}
           idCostureiraPedido={chat.idCostureiraChat}
           costureiraNome={chat.costureiraNome}
@@ -113,7 +131,7 @@ function ChatContainer({ pedido, usuario, idCostureiraProp, onNavigate }) {
           jaAvaliado={chat.jaAvaliado}
           provaAgendada={chat.provaComLocalFallback}
           temProvaPendente={chat.temProvaPendente}
-          temPropostaAtiva={chat.temPropostaAtiva}
+          temPropostaAtiva={chat.temPropostaAtiva || chat.bloqueadoOutraCostureira}
           onOpenProposta={handleAbrirProposta}
           onOpenProva={handleAbrirProva}
           onCancelarProva={() => fecharModal('cancelarProva', true)}
@@ -129,7 +147,7 @@ function ChatContainer({ pedido, usuario, idCostureiraProp, onNavigate }) {
       </div>
 
       <ModalProposta
-        isOpen={modais.proposta && !chat.temPropostaAtiva}
+        isOpen={modais.proposta && !chat.temPropostaAtiva && !chat.bloqueadoOutraCostureira}
         onClose={() => fecharModal('proposta', false)}
         onEnviar={(dados) =>
           executarComLoading(
@@ -145,7 +163,7 @@ function ChatContainer({ pedido, usuario, idCostureiraProp, onNavigate }) {
       />
 
       <ModalProva
-        isOpen={modais.prova && !chat.temProvaPendente && chat.orcamentoAtual.status !== 'Aguardando Prova'}
+        isOpen={modais.prova && !chat.temProvaPendente && !chat.bloqueadoOutraCostureira && chat.orcamentoAtual.status !== 'Aguardando Prova'}
         onClose={() => fecharModal('prova', false)}
         onEnviar={(dados) =>
           executarComLoading(

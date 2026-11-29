@@ -27,6 +27,36 @@ class MensagemChatController {
         return res.status(400).json({ error: 'Informe uma mensagem ou anexe uma foto.' });
       }
 
+      const pedido = await PedidoModel.buscarPorId(id_pedido);
+      if (!pedido) {
+        return res.status(404).json({ error: 'Pedido não encontrado.' });
+      }
+
+      const idCliente = Number(pedido.id_cliente);
+      const idCostureiraSala = Number(
+        req.body.id_costureira ||
+        (Number(id_remetente) !== idCliente ? id_remetente : null)
+      );
+
+      if (!idCostureiraSala) {
+        return res.status(400).json({ error: 'Não foi possível identificar a costureira desta conversa.' });
+      }
+
+      // Verifica se o pedido já possui contrato/OS fechado com outra costureira
+      const osRes = await pool.query(
+        `SELECT id_costureira, status_kanban
+         FROM ordens_servico
+         WHERE id_pedido = $1 AND id_costureira IS NOT NULL
+         LIMIT 1;`,
+        [id_pedido]
+      );
+
+      const osAtiva = osRes.rows[0];
+      if (osAtiva && Number(osAtiva.id_costureira) !== idCostureiraSala) {
+        const msgBloqueio = 'Este pedido já teve orçamento aprovado e contrato fechado com outra costureira.';
+        return res.status(403).json({ error: msgBloqueio, erro: msgBloqueio });
+      }
+
       // Regra de negócio 1: só permite enviar um novo orçamento se o anterior foi recusado
       if (tipo_mensagem === 'proposta') {
         const propostaAtivaRes = await pool.query(
@@ -55,22 +85,20 @@ class MensagemChatController {
 
       // Regra de negócio 2: bloqueia proposta de prova apenas se já houver uma pendente ou se o pedido já estiver "Aguardando Prova"
       if (tipo_mensagem === 'proposta_prova') {
-        const [provaPendenteRes, pedidoAtual] = await Promise.all([
-          pool.query(
-            `SELECT id_mensagem
-             FROM mensagens_chat
-             WHERE id_pedido = $1
-               AND tipo_mensagem = 'proposta_prova'
-               AND LOWER(COALESCE(dados_proposta::jsonb->>'status', 'pendente')) = 'pendente'
-             ORDER BY id_mensagem DESC
-             LIMIT 1;`,
-            [id_pedido]
-          ),
-          PedidoModel.buscarPorId(id_pedido)
-        ]);
+        const provaPendenteRes = await pool.query(
+          `SELECT id_mensagem
+           FROM mensagens_chat
+           WHERE id_pedido = $1
+             AND id_costureira = $2
+             AND tipo_mensagem = 'proposta_prova'
+             AND LOWER(COALESCE(dados_proposta::jsonb->>'status', 'pendente')) = 'pendente'
+           ORDER BY id_mensagem DESC
+           LIMIT 1;`,
+          [id_pedido, idCostureiraSala]
+        );
 
         const statusPedidoAtual = String(
-          pedidoAtual?.status_kanban || pedidoAtual?.status_pedido || pedidoAtual?.status || ''
+          osAtiva?.status_kanban || pedido?.status_pedido || ''
         ).toLowerCase();
 
         if (statusPedidoAtual === 'aguardando prova') {
@@ -95,12 +123,14 @@ class MensagemChatController {
         if (!objDados.status) {
           objDados.status = 'pendente';
         }
+        objDados.idCostureira = idCostureiraSala;
         dadosPropostaTratados = objDados;
       }
 
       const novaMensagem = await MensagemChatModel.criar({
         id_pedido,
         id_remetente,
+        id_costureira: idCostureiraSala,
         conteudo: textoFinal,
         tipo_mensagem: tipo_mensagem || (anexo_imagem ? 'imagem' : 'texto'),
         dados_proposta: dadosPropostaTratados,
@@ -110,13 +140,7 @@ class MensagemChatController {
         anexo_imagem: anexo_imagem || null
       });
 
-      const [pedido, idCostureira] = await Promise.all([
-        PedidoModel.buscarPorId(id_pedido),
-        PedidoModel.buscarCostureiraVinculada(id_pedido)
-      ]);
-
-      const idCliente = pedido?.id_cliente;
-      const idDestinatario = Number(id_remetente) === Number(idCliente) ? idCostureira : idCliente;
+      const idDestinatario = Number(id_remetente) === idCliente ? idCostureiraSala : idCliente;
 
       if (idDestinatario) {
         const tipoNotif = tipo_mensagem === 'proposta' || tipo_mensagem === 'proposta_prova' ? 'proposta' : 'chat';
@@ -153,11 +177,20 @@ class MensagemChatController {
   static async listar(req, res, next) {
     try {
       const id_pedido = req.params.idPedido || req.params.id_pedido;
-      const idUsuarioLeitor = req.query.id_usuario || req.query.idUsuario || req.usuarioId;
+      const idUsuarioLeitor = Number(req.query.id_usuario || req.query.idUsuario || req.usuarioId || 0);
+      let idCostureira = Number(req.query.id_costureira || req.query.idCostureira || 0) || null;
+
+      // Se não veio na query e quem está lendo não é o cliente, assume que é a própria costureira
+      if (!idCostureira && idUsuarioLeitor && id_pedido) {
+        const pedido = await PedidoModel.buscarPorId(id_pedido);
+        if (pedido && Number(pedido.id_cliente) !== idUsuarioLeitor) {
+          idCostureira = idUsuarioLeitor;
+        }
+      }
 
       if (idUsuarioLeitor && id_pedido) {
         Promise.all([
-          MensagemChatModel.marcarComoLidas(id_pedido, idUsuarioLeitor),
+          MensagemChatModel.marcarComoLidas(id_pedido, idUsuarioLeitor, idCostureira),
           typeof notificacaoModel.marcarComoLidasPorPedido === 'function'
             ? notificacaoModel.marcarComoLidasPorPedido(idUsuarioLeitor, id_pedido)
             : Promise.resolve()
@@ -166,7 +199,7 @@ class MensagemChatController {
         });
       }
 
-      const mensagens = await MensagemChatModel.listarPorPedido(id_pedido);
+      const mensagens = await MensagemChatModel.listarPorPedido(id_pedido, idCostureira);
       return res.status(200).json(mensagens);
     } catch (error) {
       if (next) return next(error);
