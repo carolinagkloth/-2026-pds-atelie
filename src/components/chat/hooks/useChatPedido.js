@@ -158,6 +158,7 @@ export function useChatPedido({ pedido, usuario, idCostureiraProp }) {
           horarioLimite: horario || prev?.horarioLimite || ''
         }));
 
+        // Se fechou com outra profissional, NUNCA sobrescreve com Cancelado/Em Produção/Entregue do pedido principal
         const statusReal = outraCostureiraFechou
           ? 'Fechado com outra profissional'
           : (pedData.status_kanban || pedData.status_pedido || pedData.status);
@@ -562,16 +563,19 @@ export function useChatPedido({ pedido, usuario, idCostureiraProp }) {
   };
 
   const infoDesc = parsePedidoDescricao(descricaoPedido);
+  const idSalaVisual = Number(isCostureira ? idUsuario : idCostureiraChat);
+  const codigoAtendimento = idPedido && idSalaVisual ? `${idPedido}-${idSalaVisual}` : idPedido;
 
   return {
     user,
     idUsuario,
     isCostureira,
     idPedido,
+    codigoAtendimento,
     mensagens,
     pedidoDados,
     infoDesc,
-    tituloChat: descricaoPedido ? `${infoDesc.tipo}${infoDesc.descricao ? ` - ${infoDesc.descricao}` : ''}` : `Pedido #${idPedido}`,
+    tituloChat: descricaoPedido ? `${infoDesc.tipo}${infoDesc.descricao ? ` - ${infoDesc.descricao}` : ''}` : `Pedido #${codigoAtendimento}`,
     costureiraNome,
     clienteNome,
     costureiraEndereco,
