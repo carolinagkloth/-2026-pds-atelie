@@ -1,29 +1,84 @@
-import React, { useState } from 'react';
-import { useChatPedido } from './hooks/useChatPedido';
+import React, { useState, useRef } from 'react';
+import ChatHeader from './ChatHeader';
 import ChatMessageList from './ChatMessageList';
 import ChatSidebar from './ChatSidebar';
-import ModalProposta from './ModalProposta';
-import ModalProva from './ModalProva';
-import ModalMedidas from './ModalMedidas';
-import ModalAvaliacao from './ModalAvaliacao';
-import ModalConfirmacaoChat from './ModalConfirmacaoChat';
+import ModalCancelarPedido from './modals/ModalCancelarPedido';
+import ModalAceitarProposta from './modals/ModalAceitarProposta';
+import ModalConfirmarEntrega from './modals/ModalConfirmarEntrega';
+import ModalCancelarProva from './modals/ModalCancelarProva';
+import ModalProposta from './modals/ModalProposta';
+import ModalProva from './modals/ModalProva';
+import ModalMedidas from './modals/ModalMedidas';
+import ModalAvaliacao from './modals/ModalAvaliacao';
+import { useChatPedido } from './hooks/useChatPedido';
 
-function ChatContainer({ pedido, usuario, idCostureira, onVoltar, onNavigate }) {
-  const chat = useChatPedido({ pedido, usuario, idCostureiraProp: idCostureira });
+function ChatContainer({ pedido, usuario, idCostureiraProp, onNavigate }) {
+  const chat = useChatPedido({ pedido, usuario, idCostureiraProp });
 
   const [modais, setModais] = useState({
     proposta: false,
     prova: false,
+    cancelarProva: false,
     medidas: false,
     avaliacao: false,
-    propostaAceitar: null,
-    cancelarProva: false,
+    cancelarPedido: false,
     confirmarEntrega: false,
-    cancelarPedido: false
+    propostaAceitar: null
   });
+  const [carregandoModal, setCarregandoModal] = useState(false);
+  const executandoRef = useRef(false);
 
-  const abrirModal = (nome, valor = true) => setModais((prev) => ({ ...prev, [nome]: valor }));
-  const fecharModal = (nome) => setModais((prev) => ({ ...prev, [nome]: nome === 'propostaAceitar' ? null : false }));
+  const fecharModal = (chave, valor = false) =>
+    setModais((prev) => ({ ...prev, [chave]: valor }));
+
+  const executarComLoading = async (fn, onSucesso) => {
+    if (executandoRef.current) return;
+    executandoRef.current = true;
+    setCarregandoModal(true);
+    try {
+      await fn();
+      if (onSucesso) onSucesso();
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      executandoRef.current = false;
+      setCarregandoModal(false);
+    }
+  };
+
+  const handleAbrirProposta = () => {
+    if (chat.bloqueadoOutraCostureira) {
+      alert('Este pedido já teve orçamento aprovado e contrato fechado com outra costureira.');
+      return;
+    }
+    if (chat.temPropostaAtiva) {
+      alert('Já existe um orçamento pendente ou aceito neste pedido. Só é possível enviar um novo orçamento se o anterior for recusado.');
+      return;
+    }
+    fecharModal('proposta', true);
+  };
+
+  const handleAbrirProva = () => {
+    if (chat.bloqueadoOutraCostureira) {
+      alert('Este pedido já foi fechado com outra costureira.');
+      return;
+    }
+    const aguardandoProva = chat.orcamentoAtual.status === 'Aguardando Prova';
+    if (chat.temProvaPendente || aguardandoProva) {
+      alert('Já existe uma proposta de prova pendente ou agendada para este pedido.');
+      return;
+    }
+    fecharModal('prova', true);
+  };
+
+  const prazoSolicitadoCliente =
+    chat.pedidoDados?.prazo_desejado || chat.pedidoDados?.prazoDesejado || '';
+  const horarioLimiteCliente =
+    chat.pedidoDados?.horario_limite || chat.pedidoDados?.horarioLimite || '';
+  const idCostureiraPerfil =
+    modais.propostaAceitar?.dadosProposta?.idCostureira ||
+    modais.propostaAceitar?.idRemetenteProposta ||
+    chat.idCostureiraChat;
 
   const statusEfetivo = chat.bloqueadoOutraCostureira
     ? 'Fechado com outra profissional'
@@ -32,47 +87,21 @@ function ChatContainer({ pedido, usuario, idCostureira, onVoltar, onNavigate }) 
   const codigoExibir = chat.codigoAtendimento || chat.idPedido;
 
   return (
-    <div style={{ maxWidth: '1150px', margin: '0 auto', padding: '20px' }}>
-      {onVoltar && (
-        <div style={{ marginBottom: '15px' }}>
-          <button
-            type="button"
-            onClick={onVoltar}
-            style={{
-              background: '#fff',
-              color: '#3E2445',
-              border: '1px solid #D8C7DA',
-              borderRadius: '8px',
-              padding: '8px 14px',
-              fontWeight: 'bold',
-              fontSize: '13px',
-              cursor: 'pointer'
-            }}
-          >
-            ← Voltar para Conversas
-          </button>
-        </div>
-      )}
+    <div style={{ maxWidth: '1100px', margin: '20px auto', padding: '0 12px', fontFamily: "'Segoe UI', Tahoma, sans-serif" }}>
+      <ChatHeader
+        nomeUsuario={chat.user?.nome}
+        fotoPerfil={chat.user?.foto_perfil}
+        isCostureira={chat.isCostureira}
+        onNavigate={onNavigate}
+      />
 
       {chat.bloqueadoOutraCostureira && (
-        <div
-          style={{
-            background: '#FFF8E1',
-            border: '1px solid #FFE082',
-            borderLeft: '4px solid #F57C00',
-            color: '#6D4C41',
-            padding: '12px 16px',
-            borderRadius: '8px',
-            marginBottom: '16px',
-            fontSize: '13.5px',
-            lineHeight: '1.45'
-          }}
-        >
-          <strong>Pedido fechado com outra costureira:</strong> a cliente aprovou o orçamento de outra profissional para este pedido. Esta conversa permanece disponível apenas para consulta do histórico.
+        <div style={{ marginBottom: '14px', padding: '12px 16px', background: '#FFF3CD', color: '#856404', border: '1px solid #FFEEBA', borderRadius: '8px', fontWeight: '600', fontSize: '14px', textAlign: 'center' }}>
+          Este pedido já teve orçamento aprovado e contrato fechado com outra costureira. Esta conversa está encerrada.
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 2fr) minmax(290px, 1fr)', gap: '20px', alignItems: 'start' }}>
+      <div className="chat-layout-grid">
         <ChatMessageList
           mensagens={chat.mensagens}
           idUsuario={chat.idUsuario}
@@ -83,7 +112,7 @@ function ChatContainer({ pedido, usuario, idCostureira, onVoltar, onNavigate }) 
           isCostureira={chat.isCostureira}
           onEnviarMensagem={chat.acoes.enviarMensagem}
           onAceitarProposta={(dadosProposta, idRemetenteProposta) =>
-            abrirModal('propostaAceitar', {
+            fecharModal('propostaAceitar', {
               dadosProposta,
               idRemetenteProposta: idRemetenteProposta || chat.idCostureiraChat
             })
@@ -95,14 +124,9 @@ function ChatContainer({ pedido, usuario, idCostureira, onVoltar, onNavigate }) 
 
         <ChatSidebar
           orcamentoAtual={{ ...chat.orcamentoAtual, status: statusEfetivo }}
-          statusPagamento={chat.statusPagamento}
           isCostureira={chat.isCostureira}
           idCostureiraPedido={chat.idCostureiraChat}
-          costureiraNome={
-            chat.bloqueadoOutraCostureira
-              ? (chat.nomeCostureiraResponsavel || chat.costureiraNome)
-              : chat.costureiraNome
-          }
+          costureiraNome={chat.costureiraNome}
           clienteNome={chat.clienteNome}
           medidas={chat.medidas}
           pedido={chat.pedidoDados}
@@ -110,130 +134,149 @@ function ChatContainer({ pedido, usuario, idCostureira, onVoltar, onNavigate }) 
           jaAvaliado={chat.jaAvaliado}
           provaAgendada={chat.provaComLocalFallback}
           temProvaPendente={chat.temProvaPendente}
-          temPropostaAtiva={chat.temPropostaAtiva}
-          onOpenProposta={() => abrirModal('proposta')}
-          onOpenProva={() => abrirModal('prova')}
-          onCancelarProva={() => abrirModal('cancelarProva')}
+          temPropostaAtiva={chat.temPropostaAtiva || chat.bloqueadoOutraCostureira}
+          onOpenProposta={handleAbrirProposta}
+          onOpenProva={handleAbrirProva}
+          onCancelarProva={() => fecharModal('cancelarProva', true)}
           onConcluirServico={chat.acoes.concluirServico}
-          onConfirmarEntrega={() => abrirModal('confirmarEntrega')}
-          onOpenAvaliacao={() => abrirModal('avaliacao')}
-          onCancelarPedido={() => abrirModal('cancelarPedido')}
-          onOpenMedidas={() => abrirModal('medidas')}
+          onConfirmarEntrega={() => fecharModal('confirmarEntrega', true)}
+          onOpenAvaliacao={() => fecharModal('avaliacao', true)}
+          onCancelarPedido={() => fecharModal('cancelarPedido', true)}
+          onOpenMedidas={() => fecharModal('medidas', true)}
+          statusPagamento={chat.statusPagamento}
           onAlterarPagamento={chat.acoes.alterarPagamento}
           onNavigate={onNavigate}
         />
       </div>
 
-      {/* Modais */}
-      {modais.proposta && !chat.bloqueadoOutraCostureira && (
-        <ModalProposta
-          onClose={() => fecharModal('proposta')}
-          onEnviarProposta={async (dados) => {
-            await chat.acoes.enviarProposta(dados);
-            fecharModal('proposta');
-          }}
-          prazoDesejadoCliente={chat.pedidoDados?.prazo_desejado || chat.pedidoDados?.prazoDesejado}
-          horarioLimiteCliente={chat.pedidoDados?.horario_limite || chat.pedidoDados?.horarioLimite}
-        />
-      )}
+      <ModalProposta
+        isOpen={modais.proposta && !chat.temPropostaAtiva && !chat.bloqueadoOutraCostureira}
+        onClose={() => fecharModal('proposta', false)}
+        onEnviar={(dados) =>
+          executarComLoading(
+            () => chat.acoes.enviarProposta(dados),
+            () => fecharModal('proposta', false)
+          )
+        }
+        carregando={carregandoModal}
+        descricaoInicial={chat.infoDesc.descricao}
+        tipoInicial={chat.infoDesc.tipo}
+        prazoDesejado={prazoSolicitadoCliente}
+        horarioLimite={horarioLimiteCliente}
+      />
 
-      {modais.prova && !chat.bloqueadoOutraCostureira && (
-        <ModalProva
-          onClose={() => fecharModal('prova')}
-          onEnviarProva={async (dados) => {
-            await chat.acoes.enviarPropostaProva(dados);
-            fecharModal('prova');
-          }}
-          enderecoPadrao={chat.costureiraEndereco}
-        />
-      )}
+      <ModalProva
+        isOpen={modais.prova && !chat.temProvaPendente && !chat.bloqueadoOutraCostureira && chat.orcamentoAtual.status !== 'Aguardando Prova'}
+        onClose={() => fecharModal('prova', false)}
+        onEnviar={(dados) =>
+          executarComLoading(
+            () => chat.acoes.enviarPropostaProva(dados),
+            () => fecharModal('prova', false)
+          )
+        }
+        carregando={carregandoModal}
+        enderecoCostureira={chat.costureiraEndereco}
+        onIrParaPerfil={
+          onNavigate
+            ? () => {
+                fecharModal('prova', false);
+                onNavigate('perfil');
+              }
+            : null
+        }
+      />
 
-      {modais.medidas && (
-        <ModalMedidas
-          medidas={chat.medidas}
-          onClose={() => fecharModal('medidas')}
-          onSalvar={async (novasMedidas) => {
-            await chat.acoes.salvarMedidas(novasMedidas);
-            fecharModal('medidas');
-          }}
-        />
-      )}
+      <ModalCancelarProva
+        isOpen={modais.cancelarProva}
+        onClose={() => fecharModal('cancelarProva', false)}
+        onConfirmar={(obs) =>
+          executarComLoading(
+            () => chat.acoes.cancelarProva(obs),
+            () => fecharModal('cancelarProva', false)
+          )
+        }
+        carregando={carregandoModal}
+      />
 
-      {modais.avaliacao && !chat.bloqueadoOutraCostureira && (
-        <ModalAvaliacao
-          idOrdemServico={chat.idOrdemServicoAvaliacao}
-          idPedido={chat.idPedido}
-          idAvaliador={chat.idUsuario}
-          idAvaliado={chat.idCostureiraChat}
-          onClose={() => fecharModal('avaliacao')}
-          onSucesso={() => {
-            chat.setJaAvaliado(true);
-            fecharModal('avaliacao');
-          }}
-        />
-      )}
+      <ModalAceitarProposta
+        isOpen={Boolean(modais.propostaAceitar)}
+        proposta={modais.propostaAceitar?.dadosProposta}
+        idCostureira={idCostureiraPerfil}
+        onClose={() => fecharModal('propostaAceitar', null)}
+        onConfirmar={() =>
+          executarComLoading(
+            () => chat.acoes.aceitarProposta(modais.propostaAceitar.dadosProposta, modais.propostaAceitar.idRemetenteProposta),
+            () => fecharModal('propostaAceitar', null)
+          )
+        }
+        carregando={carregandoModal}
+      />
 
-      {modais.propostaAceitar && !chat.bloqueadoOutraCostureira && (
-        <ModalConfirmacaoChat
-          titulo="Confirmar Aprovação de Orçamento"
-          mensagem="Ao aceitar este orçamento, o contrato será fechado com esta profissional e as propostas de outras costureiras para este pedido serão recusadas automaticamente."
-          textoConfirmar="Aceitar Orçamento"
-          corConfirmar="#2E7D32"
-          onClose={() => fecharModal('propostaAceitar')}
-          onConfirmar={async () => {
-            const { dadosProposta, idRemetenteProposta } = modais.propostaAceitar;
-            await chat.acoes.aceitarProposta(dadosProposta, idRemetenteProposta);
-            fecharModal('propostaAceitar');
-          }}
-        />
-      )}
+      <ModalConfirmarEntrega
+        isOpen={modais.confirmarEntrega}
+        onClose={() => fecharModal('confirmarEntrega', false)}
+        onConfirmar={() =>
+          executarComLoading(
+            () => chat.acoes.confirmarEntrega(),
+            () => setModais((prev) => ({ ...prev, confirmarEntrega: false, avaliacao: true }))
+          )
+        }
+        carregando={carregandoModal}
+      />
 
-      {modais.cancelarProva && (
-        <ModalConfirmacaoChat
-          titulo="Cancelar Agendamento de Prova"
-          mensagem="Tem certeza que deseja cancelar a prova agendada? O pedido voltará para 'Em Produção'."
-          exibirCampoObservacao
-          placeholderObservacao="Motivo do cancelamento da prova (opcional)..."
-          textoConfirmar="Cancelar Prova"
-          corConfirmar="#C62828"
-          onClose={() => fecharModal('cancelarProva')}
-          onConfirmar={async (obs) => {
-            await chat.acoes.cancelarProva(obs);
-            fecharModal('cancelarProva');
-          }}
-        />
-      )}
+      <ModalCancelarPedido
+        isOpen={modais.cancelarPedido}
+        onClose={() => fecharModal('cancelarPedido', false)}
+        onConfirmar={(obs) =>
+          executarComLoading(
+            () => chat.acoes.cancelarPedido(obs),
+            () => fecharModal('cancelarPedido', false)
+          )
+        }
+        carregando={carregandoModal}
+      />
 
-      {modais.confirmarEntrega && (
-        <ModalConfirmacaoChat
-          titulo="Confirmar Recebimento da Peça"
-          mensagem="Confirma que recebeu a peça concluída e que o serviço foi finalizado?"
-          textoConfirmar="Confirmar Recebimento"
-          corConfirmar="#2E7D32"
-          onClose={() => fecharModal('confirmarEntrega')}
-          onConfirmar={async () => {
-            await chat.acoes.confirmarEntrega();
-            fecharModal('confirmarEntrega');
-            if (!chat.jaAvaliado) abrirModal('avaliacao');
-          }}
-        />
-      )}
+      <ModalMedidas
+        isOpen={modais.medidas}
+        onClose={() => fecharModal('medidas', false)}
+        medidasAtuais={chat.medidas}
+        carregando={carregandoModal}
+        onSalvar={(novasMedidas) =>
+          executarComLoading(
+            () => chat.acoes.salvarMedidas(novasMedidas),
+            () => fecharModal('medidas', false)
+          )
+        }
+      />
 
-      {modais.cancelarPedido && (
-        <ModalConfirmacaoChat
-          titulo={chat.isCostureira ? 'Cancelar / Desistir do Pedido' : 'Cancelar Pedido'}
-          mensagem="Tem certeza que deseja cancelar este pedido? Esta ação encerrará o serviço em andamento."
-          exibirCampoObservacao
-          placeholderObservacao="Informe o motivo do cancelamento (opcional)..."
-          textoConfirmar="Confirmar Cancelamento"
-          corConfirmar="#C62828"
-          onClose={() => fecharModal('cancelarPedido')}
-          onConfirmar={async (obs) => {
-            await chat.acoes.cancelarPedido(obs);
-            fecharModal('cancelarPedido');
-          }}
-        />
-      )}
+      <ModalAvaliacao
+        isOpen={modais.avaliacao}
+        onClose={() => fecharModal('avaliacao', false)}
+        carregando={carregandoModal}
+        onEnviar={({ nota, comentario }) =>
+          executarComLoading(
+            async () => {
+              const res = await fetch('/api/avaliacoes', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  id_ordem_servico: chat.idOrdemServicoAvaliacao,
+                  id_pedido: chat.idPedido,
+                  id_avaliador: chat.idUsuario,
+                  id_avaliado: chat.idCostureiraChat,
+                  nota,
+                  comentario
+                })
+              });
+              const data = await res.json().catch(() => ({}));
+              if (!res.ok) throw new Error(data.erro || data.error || 'Erro ao enviar avaliação.');
+              chat.setJaAvaliado(true);
+              alert('Avaliação enviada com sucesso! Obrigado pelo feedback.');
+            },
+            () => fecharModal('avaliacao', false)
+          )
+        }
+      />
     </div>
   );
 }
