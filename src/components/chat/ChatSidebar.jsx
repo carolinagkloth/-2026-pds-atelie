@@ -23,6 +23,9 @@ const obterEstiloStatus = (status) => {
   if (s === 'cancelado') {
     return { background: '#FFEBEE', border: '1px solid #EF9A9A', color: '#C62828' };
   }
+  if (s.includes('outra profissional')) {
+    return { background: '#FFF8E1', border: '1px solid #FFE082', color: '#856404' };
+  }
 
   return { background: '#F5F5F5', border: '1px solid #E0E0E0', color: '#616161' };
 };
@@ -52,14 +55,47 @@ function ChatSidebar({
   onAlterarPagamento,
   onNavigate
 }) {
+  const fechadoOutraProfissional = String(orcamentoAtual?.status || '')
+    .toLowerCase()
+    .includes('outra profissional');
+
+  const estiloStatus = obterEstiloStatus(orcamentoAtual.status);
+  const nomeClienteExibir = clienteNome || pedido?.clienteNome || pedido?.nomeCliente || 'Cliente';
+
+  if (fechadoOutraProfissional) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+        <div style={{ background: '#fff', borderRadius: '12px', padding: '20px', boxShadow: '0 4px 16px rgba(62, 36, 69, 0.12)' }}>
+          <h3 style={{ margin: '0 0 15px 0', color: '#3E2445', fontSize: '17px' }}>Status do Pedido</h3>
+
+          <div style={{ background: estiloStatus.background, border: estiloStatus.border, borderRadius: '8px', padding: '12px', marginBottom: '12px' }}>
+            <span style={{ fontSize: '12px', color: '#666', display: 'block', marginBottom: '2px' }}>Status Atual:</span>
+            <strong style={{ color: estiloStatus.color, fontSize: '14px' }}>Fechado com outra profissional</strong>
+          </div>
+
+          <div style={{ background: '#FAF6FA', border: '1px solid #EADCEB', borderRadius: '8px', padding: '12px', marginBottom: '12px' }}>
+            <span style={{ fontSize: '11px', color: '#666', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 'bold', display: 'block' }}>
+              {isCostureira ? 'Cliente:' : 'Profissional desta conversa:'}
+            </span>
+            <strong style={{ color: '#3E2445', fontSize: '14px', display: 'block', marginTop: '2px' }}>
+              {isCostureira ? nomeClienteExibir : (costureiraNome || 'Profissional')}
+            </strong>
+          </div>
+
+          <p style={{ margin: 0, fontSize: '12.5px', color: '#666', lineHeight: '1.45' }}>
+            O pedido foi fechado com outra costureira. Nenhum orçamento desta conversa foi efetivado e esta negociação foi encerrada.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   const emAndamento = ['Em Produção', 'Aguardando Prova', 'Concluído'].includes(orcamentoAtual.status);
   const pedidoFinalizado = ['Cancelado', 'Entregue'].includes(orcamentoAtual.status);
   const podeEnviarProposta = isCostureira && !emAndamento && !pedidoFinalizado;
   const temProvaAgendada = orcamentoAtual.status === 'Aguardando Prova';
 
   const nomeCostureiraExibir = costureiraNome || pedido?.costureiraNome || 'Não informada';
-  const nomeClienteExibir = clienteNome || pedido?.clienteNome || pedido?.nomeCliente || 'Cliente';
-  const estiloStatus = obterEstiloStatus(orcamentoAtual.status);
 
   const dataProvaFormatada = provaAgendada?.dataProva ? formatarDataBR(provaAgendada.dataProva) : '';
   const horarioProvaTexto = provaAgendada?.semPreferenciaHorario

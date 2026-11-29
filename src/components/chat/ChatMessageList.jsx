@@ -22,6 +22,9 @@ const obterEstiloStatus = (status) => {
   if (s === 'cancelado') {
     return { background: '#FFEBEE', border: '1px solid #EF9A9A', color: '#C62828' };
   }
+  if (s.includes('outra profissional')) {
+    return { background: '#FFF8E1', border: '1px solid #FFE082', color: '#856404' };
+  }
 
   return { background: '#F5F5F5', border: '1px solid #E0E0E0', color: '#616161' };
 };
@@ -32,6 +35,7 @@ function ChatMessageList({
   idPedido,
   tituloChat,
   statusPedido,
+  bloqueado = false,
   isCostureira,
   onEnviarMensagem,
   onAceitarProposta,
@@ -121,8 +125,13 @@ function ChatMessageList({
     }
   };
 
+  const fechadoOutraProfissional =
+    Boolean(bloqueado) ||
+    String(statusPedido || '').toLowerCase().includes('outra profissional');
+
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (fechadoOutraProfissional) return;
     if (!novaMensagem.trim() && !imagemPreview) return;
     onEnviarMensagem(novaMensagem.trim(), imagemPreview);
     setNovaMensagem('');
@@ -148,9 +157,9 @@ function ChatMessageList({
   };
 
   let ultimaDataHeader = null;
-  const contratoAtivo = ['Em Produção', 'Aguardando Prova', 'Concluído', 'Entregue'].includes(statusPedido);
+  const contratoAtivo = !fechadoOutraProfissional && ['Em Produção', 'Aguardando Prova', 'Concluído', 'Entregue'].includes(statusPedido);
   const pedidoCancelado = statusPedido === 'Cancelado';
-  const pedidoEncerrado = ['Cancelado', 'Entregue'].includes(statusPedido);
+  const pedidoEncerrado = fechadoOutraProfissional || ['Cancelado', 'Entregue'].includes(statusPedido);
   const estiloStatus = obterEstiloStatus(statusPedido);
   const interlocutorExcluido = mensagens.some(
     (m) =>
@@ -161,6 +170,7 @@ function ChatMessageList({
   const temPropostaPendente =
     !contratoAtivo &&
     !pedidoCancelado &&
+    !fechadoOutraProfissional &&
     mensagens.some((m) => {
       const ehProp = m.tipo_mensagem === 'proposta' || (m.conteudo && m.conteudo.includes('Proposta de Orçamento:'));
       if (!ehProp) return false;
@@ -278,6 +288,10 @@ function ChatMessageList({
                         <div style={{ background: '#FFEBEE', color: '#C62828', padding: '8px', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold', textAlign: 'center' }}>
                           ✕ Orçamento Recusado
                         </div>
+                      ) : fechadoOutraProfissional ? (
+                        <div style={{ background: '#FFF8E1', color: '#856404', padding: '8px', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold', textAlign: 'center' }}>
+                          Pedido Fechado com Outra Profissional
+                        </div>
                       ) : contratoAtivo ? (
                         <div style={{ background: '#E8F5E9', color: '#2E7D32', padding: '8px', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold', textAlign: 'center' }}>
                           ✓ Orçamento Aprovado (Contrato Ativo)
@@ -377,7 +391,7 @@ function ChatMessageList({
       )}
 
       {/* Pré-visualização da foto antes do envio */}
-      {imagemPreview && (
+      {imagemPreview && !fechadoOutraProfissional && (
         <div style={{ padding: '10px 15px', background: '#FAF6FA', borderTop: '1px solid #EADCEB', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <img src={imagemPreview} alt="Prévia" style={{ width: '54px', height: '54px', objectFit: 'cover', borderRadius: '6px', border: '1px solid #3E2445' }} />
@@ -401,7 +415,13 @@ function ChatMessageList({
         </div>
       )}
 
-      {!interlocutorExcluido && (
+      {fechadoOutraProfissional && !interlocutorExcluido && (
+        <div style={{ background: '#FFF8E1', borderTop: '1px solid #FFE082', color: '#856404', padding: '12px 16px', fontSize: '13px', textAlign: 'center', fontWeight: '600' }}>
+          Este pedido já foi fechado com outra costureira. O envio de mensagens está bloqueado.
+        </div>
+      )}
+
+      {!interlocutorExcluido && !fechadoOutraProfissional && (
         <form onSubmit={handleSubmit} style={{ position: 'relative', padding: '12px 15px', background: '#fff', borderTop: '1px solid #eee', display: 'flex', gap: '8px', alignItems: 'center' }}>
           <input
             ref={inputFotoRef}

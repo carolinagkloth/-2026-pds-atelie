@@ -106,6 +106,7 @@ function ChatContainer({ pedido, usuario, idCostureiraProp, onNavigate }) {
           idPedido={chat.idPedido}
           tituloChat={chat.tituloChat}
           statusPedido={statusEfetivo}
+          bloqueado={chat.bloqueadoOutraCostureira}
           isCostureira={chat.isCostureira}
           onEnviarMensagem={chat.acoes.enviarMensagem}
           onAceitarProposta={(dadosProposta, idRemetenteProposta) =>

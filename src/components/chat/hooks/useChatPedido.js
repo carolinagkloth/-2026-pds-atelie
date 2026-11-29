@@ -33,7 +33,8 @@ export function useChatPedido({ pedido, usuario, idCostureiraProp }) {
       : (idCostureiraProp || pedido?.costureiraId || pedido?.id_costureira || Number(paramsUrl.get('costureira')) || null)
   );
 
-  const [bloqueadoOutraCostureira, setBloqueadoOutraCostureira] = useState(false);
+  const [idCostureiraResponsavel, setIdCostureiraResponsavel] = useState(null);
+  const [nomeCostureiraResponsavel, setNomeCostureiraResponsavel] = useState('');
   const [provaAgendada, setProvaAgendada] = useState(null);
   const [temProvaPendente, setTemProvaPendente] = useState(false);
   const [idOrdemServicoAvaliacao, setIdOrdemServicoAvaliacao] = useState(null);
@@ -119,12 +120,28 @@ export function useChatPedido({ pedido, usuario, idCostureiraProp }) {
       const pedData = resPed?.ok ? await resPed.json() : null;
       const pagData = resPag?.ok ? await resPag.json() : null;
 
-      let costureiraFechadaId = Number(
+      const costureiraFechadaId = Number(
         pagData?.id_costureira ||
         pedData?.id_costureira ||
         pedData?.costureiraId ||
         0
+      ) || null;
+
+      setIdCostureiraResponsavel(costureiraFechadaId);
+
+      const idSalaAtual = Number(isCostureira ? idUsuario : idCostureiraChat);
+      const outraCostureiraFechou = Boolean(
+        costureiraFechadaId && idSalaAtual && Number(costureiraFechadaId) !== idSalaAtual
       );
+
+      if (outraCostureiraFechou) {
+        fetch(`/api/usuarios/${costureiraFechadaId}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            if (d?.nome) setNomeCostureiraResponsavel(d.nome);
+          })
+          .catch(() => {});
+      }
 
       if (pedData) {
         const prazo = pedData.prazo_desejado || pedData.prazoDesejado || '';
@@ -141,48 +158,47 @@ export function useChatPedido({ pedido, usuario, idCostureiraProp }) {
           horarioLimite: horario || prev?.horarioLimite || ''
         }));
 
-        const statusReal = pedData.status_kanban || pedData.status_pedido || pedData.status;
+        const statusReal = outraCostureiraFechou
+          ? 'Fechado com outra profissional'
+          : (pedData.status_kanban || pedData.status_pedido || pedData.status);
+
         if (statusReal) setOrcamentoAtual((prev) => ({ ...prev, status: statusReal }));
         if (pedData.descricao) setDescricaoPedido((prev) => prev || pedData.descricao);
       }
 
-      // Verifica se já existe OS/contrato fechado com outra costureira
-      const idCostSala = Number(isCostureira ? idUsuario : idCostureiraChat);
-      const statusAtualLower = String(
-        pedData?.status_kanban || pedData?.status_pedido || pedData?.status || ''
-      ).toLowerCase();
-      const pedidoJaFechado =
-        Boolean(pagData?.possui_os) ||
-        (statusAtualLower && !['aberto', 'disponível', 'disponivel', 'aguardando orçamento'].includes(statusAtualLower));
-
-      if (costureiraFechadaId && idCostSala && costureiraFechadaId !== idCostSala) {
-        setBloqueadoOutraCostureira(true);
-      } else if (pedidoJaFechado && isCostureira && costureiraFechadaId && costureiraFechadaId !== Number(idUsuario)) {
-        setBloqueadoOutraCostureira(true);
-      } else {
-        setBloqueadoOutraCostureira(false);
-      }
-
       resolverParticipantes(idCostureiraChat, pedData || {}, msgsAtuais);
 
-      if (resAval?.ok) {
+      if (resAval?.ok && !outraCostureiraFechou) {
         const avalData = await resAval.json();
         if (avalData.id_ordem_servico) setIdOrdemServicoAvaliacao(avalData.id_ordem_servico);
         setJaAvaliado(Boolean(avalData.avaliado));
       }
 
-      if (pagData?.possui_os) {
+      if (pagData?.possui_os && !outraCostureiraFechou) {
         if (pagData.status_pagamento) setStatusPagamento(pagData.status_pagamento);
         setOrcamentoAtual((prev) => ({
           ...prev,
           total: pagData.valor_total || prev.total,
           entrada: pagData.valor_entrada ?? prev.entrada
         }));
+      } else if (outraCostureiraFechou) {
+        setOrcamentoAtual((prev) => ({
+          ...prev,
+          total: 0,
+          entrada: 0,
+          status: 'Fechado com outra profissional'
+        }));
       }
     } catch (err) {
       console.error('Erro ao carregar dados do pedido:', err);
     }
   }, [idPedido, isCostureira, idUsuario, idCostureiraChat, resolverParticipantes]);
+
+  const bloqueadoOutraCostureira = useMemo(() => {
+    const idSala = Number(isCostureira ? idUsuario : idCostureiraChat);
+    if (!idCostureiraResponsavel || !idSala) return false;
+    return Number(idCostureiraResponsavel) !== idSala;
+  }, [idCostureiraResponsavel, isCostureira, idUsuario, idCostureiraChat]);
 
   const carregarMensagens = useCallback(async (silencioso = false, atualizarPedidoTambem = false) => {
     if (!idPedido || (silencioso && carregandoMsgsRef.current)) return;
@@ -225,13 +241,16 @@ export function useChatPedido({ pedido, usuario, idCostureiraProp }) {
             costId = dados.idCostureira;
             if (!idCostureiraChat) setIdCostureiraChat(dados.idCostureira);
           }
-          setOrcamentoAtual((prev) => ({
-            ...prev,
-            total: dados.valorTotal || propOrc.valorProposta || 0,
-            entrada: dados.valorEntrada || propOrc.valorEntrada || 0,
-            prazo: dados.previsaoEntrega || '',
-            horarioEntrega: dados.horarioEntrega || ''
-          }));
+          const stProp = String(dados.status || 'pendente').toLowerCase();
+          if (stProp !== 'recusada' && stProp !== 'cancelada') {
+            setOrcamentoAtual((prev) => ({
+              ...prev,
+              total: dados.valorTotal || propOrc.valorProposta || 0,
+              entrada: dados.valorEntrada || propOrc.valorEntrada || 0,
+              prazo: dados.previsaoEntrega || '',
+              horarioEntrega: dados.horarioEntrega || ''
+            }));
+          }
         }
 
         const propProva = reverso.find((m) => m.tipo_mensagem === 'proposta_prova' || m.conteudo?.includes('Proposta de Agendamento de Prova:'));
@@ -557,6 +576,8 @@ export function useChatPedido({ pedido, usuario, idCostureiraProp }) {
     clienteNome,
     costureiraEndereco,
     idCostureiraChat,
+    idCostureiraResponsavel,
+    nomeCostureiraResponsavel,
     bloqueadoOutraCostureira,
     orcamentoAtual,
     statusPagamento,
