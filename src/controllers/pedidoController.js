@@ -161,10 +161,10 @@ class PedidoController {
       );
       const nomeQuemCancelou = userRes.rows[0]?.nome || (canceladoPorCliente ? 'O/a cliente' : 'O(a) profissional de costura');
 
-      // Localiza a costureira vinculada (pela OS, prova agendada ou histórico do chat)
+      // Localiza apenas a costureira que efetivamente fechou contrato (OS) ou prova agendada
       let idCostureira = null;
       const osRes = await client.query(
-        'SELECT id_costureira FROM ordens_servico WHERE id_pedido = $1 LIMIT 1',
+        'SELECT id_costureira FROM ordens_servico WHERE id_pedido = $1 AND id_costureira IS NOT NULL LIMIT 1',
         [id_pedido]
       );
       if (osRes.rows[0]?.id_costureira) {
@@ -176,14 +176,6 @@ class PedidoController {
         );
         if (provaRes.rows[0]?.id_costureira) {
           idCostureira = provaRes.rows[0].id_costureira;
-        } else {
-          const chatRes = await client.query(
-            'SELECT id_remetente FROM mensagens_chat WHERE id_pedido = $1 AND id_remetente <> $2 ORDER BY data_hora_envio DESC LIMIT 1',
-            [id_pedido, pedido.id_cliente]
-          );
-          if (chatRes.rows[0]?.id_remetente) {
-            idCostureira = chatRes.rows[0].id_remetente;
-          }
         }
       }
 
@@ -205,18 +197,20 @@ class PedidoController {
         [id_pedido]
       );
 
-      // Registra o cancelamento e a observação opcional no chat
+      // Registra o cancelamento isolado APENAS na sala da costureira contratada
       const obsLimpa = (observacao || '').trim();
       const autorTexto = canceladoPorCliente ? 'PELO(A) CLIENTE' : 'PELO(A) PROFISSIONAL DE COSTURA';
       const msgChat = obsLimpa
         ? `❌ PEDIDO CANCELADO ${autorTexto}.\nObservação enviada: "${obsLimpa}"`
         : `❌ PEDIDO CANCELADO ${autorTexto}.`;
 
-      await client.query(
-        `INSERT INTO mensagens_chat (id_pedido, id_remetente, conteudo, tipo_mensagem)
-         VALUES ($1, $2, $3, 'texto')`,
-        [id_pedido, id_usuario, msgChat]
-      );
+      if (idCostureira) {
+        await client.query(
+          `INSERT INTO mensagens_chat (id_pedido, id_remetente, id_costureira, conteudo, tipo_mensagem)
+           VALUES ($1, $2, $3, $4, 'texto')`,
+          [id_pedido, id_usuario, idCostureira, msgChat]
+        );
+      }
 
       await client.query('COMMIT');
 

@@ -35,6 +35,7 @@ export function useChatPedido({ pedido, usuario, idCostureiraProp }) {
 
   const [idCostureiraResponsavel, setIdCostureiraResponsavel] = useState(null);
   const [nomeCostureiraResponsavel, setNomeCostureiraResponsavel] = useState('');
+  const [fechadoOutraPorHistorico, setFechadoOutraPorHistorico] = useState(false);
   const [provaAgendada, setProvaAgendada] = useState(null);
   const [temProvaPendente, setTemProvaPendente] = useState(false);
   const [idOrdemServicoAvaliacao, setIdOrdemServicoAvaliacao] = useState(null);
@@ -130,11 +131,47 @@ export function useChatPedido({ pedido, usuario, idCostureiraProp }) {
       setIdCostureiraResponsavel(costureiraFechadaId);
 
       const idSalaAtual = Number(isCostureira ? idUsuario : idCostureiraChat);
-      const outraCostureiraFechou = Boolean(
-        costureiraFechadaId && idSalaAtual && Number(costureiraFechadaId) !== idSalaAtual
+
+      // Verifica no histórico desta sala se houve proposta recusada e nenhuma aceita aqui
+      const propostasSala = (msgsAtuais || []).filter(
+        (m) => m.tipo_mensagem === 'proposta' || m.conteudo?.includes('Proposta de Orçamento:')
+      );
+      const temPropostaAceitaNaSala = propostasSala.some((m) => {
+        const d = typeof m.dados_proposta === 'string' ? JSON.parse(m.dados_proposta || '{}') : (m.dados_proposta || {});
+        return String(d.status || '').toLowerCase() === 'aceita';
+      });
+      const temPropostaRecusadaNaSala = propostasSala.some((m) => {
+        const d = typeof m.dados_proposta === 'string' ? JSON.parse(m.dados_proposta || '{}') : (m.dados_proposta || {});
+        return String(d.status || '').toLowerCase() === 'recusada';
+      });
+
+      const statusPedidoGlobal = String(
+        pedData?.status_kanban || pedData?.status_pedido || pedData?.status || ''
+      ).toLowerCase();
+      const pedidoSaiuDeAberto = [
+        'em produção',
+        'aguardando prova',
+        'concluído',
+        'entregue',
+        'cancelado'
+      ].includes(statusPedidoGlobal);
+
+      const semOsParaEstaSala = !pagData?.possui_os || (idSalaAtual && Number(pagData?.id_costureira) !== idSalaAtual);
+      const fechouComOutraViaHistorico = Boolean(
+        !temPropostaAceitaNaSala &&
+        temPropostaRecusadaNaSala &&
+        pedidoSaiuDeAberto &&
+        semOsParaEstaSala
       );
 
-      if (outraCostureiraFechou) {
+      const outraCostureiraFechou = Boolean(
+        (costureiraFechadaId && idSalaAtual && Number(costureiraFechadaId) !== idSalaAtual) ||
+        fechouComOutraViaHistorico
+      );
+
+      setFechadoOutraPorHistorico(outraCostureiraFechou);
+
+      if (outraCostureiraFechou && costureiraFechadaId) {
         fetch(`/api/usuarios/${costureiraFechadaId}`)
           .then((r) => (r.ok ? r.json() : null))
           .then((d) => {
@@ -196,10 +233,11 @@ export function useChatPedido({ pedido, usuario, idCostureiraProp }) {
   }, [idPedido, isCostureira, idUsuario, idCostureiraChat, resolverParticipantes]);
 
   const bloqueadoOutraCostureira = useMemo(() => {
+    if (fechadoOutraPorHistorico) return true;
     const idSala = Number(isCostureira ? idUsuario : idCostureiraChat);
     if (!idCostureiraResponsavel || !idSala) return false;
     return Number(idCostureiraResponsavel) !== idSala;
-  }, [idCostureiraResponsavel, isCostureira, idUsuario, idCostureiraChat]);
+  }, [fechadoOutraPorHistorico, idCostureiraResponsavel, isCostureira, idUsuario, idCostureiraChat]);
 
   const carregarMensagens = useCallback(async (silencioso = false, atualizarPedidoTambem = false) => {
     if (!idPedido || (silencioso && carregandoMsgsRef.current)) return;

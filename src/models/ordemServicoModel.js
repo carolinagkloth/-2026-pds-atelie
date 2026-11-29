@@ -208,7 +208,7 @@ class OrdemServicoModel {
   static async buscarPorPedido(idPedido) {
     await garantirColunasOS();
     const query = `
-      SELECT id_ordem_servico, id_pedido, valor_total, valor_entrada,
+      SELECT id_ordem_servico, id_pedido, id_costureira, valor_total, valor_entrada,
              COALESCE(status_pagamento, 'Aguardando Sinal') AS status_pagamento,
              status_kanban
       FROM ordens_servico
