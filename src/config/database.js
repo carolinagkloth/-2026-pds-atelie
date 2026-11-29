@@ -2,13 +2,16 @@ require('dotenv').config();
 const { Pool } = require('pg');
 
 const isInternal = process.env.DATABASE_URL?.includes('railway.internal');
+const useSsl = process.env.NODE_ENV === 'production' && !isInternal;
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
-  max: 10,                  // evita estourar o limite de conexões do plano
-  idleTimeoutMillis: 30000, // fecha conexões ociosas antes do proxy derrubar
-  connectionTimeoutMillis: 5000
+  ssl: useSsl ? { rejectUnauthorized: false } : false,
+  max: 10,                         // evita estourar o limite de conexões do plano
+  idleTimeoutMillis: 10000,        // descarta conexões ociosas antes do proxy derrubar
+  connectionTimeoutMillis: 15000,  // aguarda até 15s caso o banco esteja acordando
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10000
 });
 
 pool.on('error', (err) => {

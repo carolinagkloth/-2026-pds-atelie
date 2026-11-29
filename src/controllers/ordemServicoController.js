@@ -31,8 +31,9 @@ class OrdemServicoController {
     if (sincronizandoProvas) return;
     sincronizandoProvas = true;
 
-    const client = await pool.connect();
+    let client = null;
     try {
+      client = await pool.connect();
       await client.query('BEGIN');
 
       const osVencidas = await client.query(
@@ -78,10 +79,12 @@ class OrdemServicoController {
         );
       } catch (_) {}
     } catch (err) {
-      await client.query('ROLLBACK');
+      if (client) {
+        await client.query('ROLLBACK').catch(() => {});
+      }
       console.error('Erro ao sincronizar provas vencidas:', err.message);
     } finally {
-      client.release();
+      if (client) client.release();
       sincronizandoProvas = false;
     }
   }
