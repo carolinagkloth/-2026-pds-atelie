@@ -23,8 +23,7 @@
 | O quê | Link |
 |---|---|
 | 📄 **Documento do Projeto Final (público)** | https://1drv.ms/w/c/f4526d03325e87ba/IQBSgheWC5-wQq6-dQOL_emeAQN-iDdfmgSV5H6Wg2kwxgI?e=lWOGg3 |
-| 🖥️ Sistema / deploy (se já houver) | {{link do deploy ou "em fase de publicação"}} |
-| 🎨 Protótipo no Figma | {{link do protótipo}} |
+| 🖥️ Sistema / deploy  | https://atelie-entre-linhas.up.railway.app/ |
 
 ---
 
